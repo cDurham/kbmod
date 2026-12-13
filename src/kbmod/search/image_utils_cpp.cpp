@@ -1,5 +1,8 @@
 /* Helper functions for testing functions in the .cu files from Python. */
 
+#include <algorithm>
+#include <cmath>
+
 #include "image_utils_cpp.h"
 #include "kernel_helpers.h"
 #include "pydocs/image_utils_cpp_docs.h"
@@ -17,10 +20,122 @@ extern "C" void deviceConvolve(float* source_img, float* result_img, int width, 
                                int psf_radius);
 #endif
 
+// Splits a square, non-negative PSF into column and row factors (psf = col_k * row_k^T)
+// if it is separable to within float precision, as a Gaussian is.
+static bool split_separable_psf(Image& psf, std::vector<float>& col_k, std::vector<float>& row_k) {
+    const int num_rows = psf.rows();
+    const int num_cols = psf.cols();
+    if ((num_rows != num_cols) || (num_rows % 2 == 0)) return false;
+
+    // Use the row and column through the largest value as the factors.
+    int max_r = 0;
+    int max_c = 0;
+    float max_val = 0.0;
+    for (int r = 0; r < num_rows; ++r) {
+        for (int c = 0; c < num_cols; ++c) {
+            if (!(psf(r, c) >= 0.0)) return false;
+            if (psf(r, c) > max_val) {
+                max_val = psf(r, c);
+                max_r = r;
+                max_c = c;
+            }
+        }
+    }
+    if (max_val <= 0.0) return false;
+
+    col_k.resize(num_rows);
+    row_k.resize(num_cols);
+    for (int r = 0; r < num_rows; ++r) col_k[r] = psf(r, max_c);
+    for (int c = 0; c < num_cols; ++c) row_k[c] = psf(max_r, c) / max_val;
+
+    const float tolerance = 1e-6 * max_val;
+    for (int r = 0; r < num_rows; ++r) {
+        for (int c = 0; c < num_cols; ++c) {
+            if (std::fabs(col_k[r] * row_k[c] - psf(r, c)) > tolerance) return false;
+        }
+    }
+    return true;
+}
+
+// Masked convolution with a separable PSF as two 1-D passes, each run over both the valid
+// pixel values and the valid pixel weights (normalized convolution, Knutsson & Westin 1993,
+// doi:10.1109/CVPR.1993.341081). This matches the 2-D loop in convolve_image_cpu up to float
+// rounding, at 4 * (2 * radius + 1) multiply-adds per pixel instead of (2 * radius + 1)^2
+// checked taps.
+static Image convolve_separable_cpu(Image& img, const std::vector<float>& col_k,
+                                    const std::vector<float>& row_k, float psf_total) {
+    const int height = img.rows();
+    const int width = img.cols();
+    const int num_taps = row_k.size();
+    const int rad = (num_taps - 1) / 2;
+
+    // Horizontal pass over zero-padded rows, so the inner loops have no bounds checks.
+    Image val_h = Image::Zero(height, width);
+    Image wgt_h = Image::Zero(height, width);
+    std::vector<float> val_row(width + 2 * rad, 0.0);
+    std::vector<float> wgt_row(width + 2 * rad, 0.0);
+    for (int y = 0; y < height; ++y) {
+        const float* in = img.data() + static_cast<uint64_t>(y) * width;
+        for (int x = 0; x < width; ++x) {
+            const bool valid = pixel_value_valid(in[x]);
+            val_row[x + rad] = valid ? in[x] : 0.0f;
+            wgt_row[x + rad] = valid ? 1.0f : 0.0f;
+        }
+
+        float* __restrict val_out = val_h.data() + static_cast<uint64_t>(y) * width;
+        float* __restrict wgt_out = wgt_h.data() + static_cast<uint64_t>(y) * width;
+        for (int i = 0; i < num_taps; ++i) {
+            const float k = row_k[i];
+            const float* __restrict val_in = val_row.data() + i;
+            const float* __restrict wgt_in = wgt_row.data() + i;
+            for (int x = 0; x < width; ++x) {
+                val_out[x] += k * val_in[x];
+                wgt_out[x] += k * wgt_in[x];
+            }
+        }
+    }
+
+    // Vertical pass, one output row at a time, then normalize by the valid weight.
+    Image result = Image::Zero(height, width);
+    std::vector<float> val_sum(width);
+    std::vector<float> wgt_sum(width);
+    for (int y = 0; y < height; ++y) {
+        std::fill(val_sum.begin(), val_sum.end(), 0.0f);
+        std::fill(wgt_sum.begin(), wgt_sum.end(), 0.0f);
+        float* __restrict val_acc = val_sum.data();
+        float* __restrict wgt_acc = wgt_sum.data();
+
+        const int j_min = std::max(-rad, -y);
+        const int j_max = std::min(rad, height - 1 - y);
+        for (int j = j_min; j <= j_max; ++j) {
+            const float k = col_k[j + rad];
+            const float* __restrict val_in = val_h.data() + static_cast<uint64_t>(y + j) * width;
+            const float* __restrict wgt_in = wgt_h.data() + static_cast<uint64_t>(y + j) * width;
+            for (int x = 0; x < width; ++x) {
+                val_acc[x] += k * val_in[x];
+                wgt_acc[x] += k * wgt_in[x];
+            }
+        }
+
+        // Pixels with invalid data (e.g. NO_DATA or NaN) do not change.
+        const float* in = img.data() + static_cast<uint64_t>(y) * width;
+        float* out = result.data() + static_cast<uint64_t>(y) * width;
+        for (int x = 0; x < width; ++x) {
+            if (!pixel_value_valid(in[x])) {
+                out[x] = in[x];
+            } else if (wgt_acc[x] == 0.0) {
+                out[x] = NO_DATA;
+            } else {
+                out[x] = (val_acc[x] * psf_total) / wgt_acc[x];
+            }
+        }
+    }
+    return result;
+}
+
 Image convolve_image_cpu(Image& img, Image& psf) {
     const uint64_t img_height = img.rows();
     const uint64_t img_width = img.cols();
-    Image result = Image::Zero(img_height, img_width);
 
     const int psf_num_rows = psf.rows();
     const int psf_num_cols = psf.cols();
@@ -33,6 +148,14 @@ Image convolve_image_cpu(Image& img, Image& psf) {
             psf_total += psf(r, c);
         }
     }
+
+    std::vector<float> col_k;
+    std::vector<float> row_k;
+    if (split_separable_psf(psf, col_k, row_k)) {
+        return convolve_separable_cpu(img, col_k, row_k, psf_total);
+    }
+
+    Image result = Image::Zero(img_height, img_width);
 
     // Do the convolution using nested loops.
     for (int y = 0; y < img_height; ++y) {

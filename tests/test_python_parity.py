@@ -35,12 +35,13 @@ class test_python_parity(unittest.TestCase):
         img_c = convolve_image(img_c, psf)
         img_p = convolve_psf_and_image(img_p, psf)
 
+        # Pixel values reach 120, where float32 rounding in either sum order is about 1e-5.
         for y in range(height):
             for x in range(width):
                 if np.isnan(img_c[y, x]):
                     self.assertTrue(np.isnan(img_p[y, x]))
                 else:
-                    self.assertAlmostEqual(img_c[y, x], img_p[y, x], places=4)
+                    self.assertAlmostEqual(img_c[y, x], img_p[y, x], delta=1e-6 * abs(img_p[y, x]) + 1e-5)
 
     def test_convolve_non_unit(self):
         """Test that convolution produces the same result when the kernel does

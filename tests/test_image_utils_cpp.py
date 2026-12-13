@@ -220,6 +220,34 @@ class test_image_utils_cpp(unittest.TestCase):
                 # Compute the manually computed result with the convolution.
                 self.assertAlmostEqual(result[y, x], ave, delta=0.001)
 
+    def test_convolve_separable_psf_cpu(self):
+        """Test that separable PSFs on CPU match a direct masked correlation."""
+        rng = np.random.default_rng(101)
+        height, width = 41, 33
+        img = rng.normal(0.0, 1.0, (height, width)).astype(np.float32)
+        img[rng.random((height, width)) < 0.05] = np.nan
+        img[10:16, 3:20] = KB_NO_DATA
+        img[0, 0] = np.inf
+
+        # A Gaussian and a non-symmetric separable PSF where orientation matters.
+        uneven = np.outer([0.1, 0.6, 0.3], [0.2, 0.5, 0.3]).astype(np.float32)
+        for p in [PSF.make_gaussian_kernel(1.5), uneven]:
+            rad = p.shape[0] // 2
+            valid = np.isfinite(img)
+            values = np.pad(np.where(valid, img, 0.0).astype(np.float64), rad)
+            weights = np.pad(valid.astype(np.float64), rad)
+            expected_sum = np.zeros((height, width))
+            expected_wgt = np.zeros((height, width))
+            for j in range(p.shape[0]):
+                for i in range(p.shape[1]):
+                    expected_sum += p[j, i] * values[j : j + height, i : i + width]
+                    expected_wgt += p[j, i] * weights[j : j + height, i : i + width]
+            expected = expected_sum * np.sum(p, dtype=np.float64) / expected_wgt
+
+            result = convolve_image_cpu(img, p)
+            self.assertTrue(np.array_equal(np.isfinite(result), valid))
+            self.assertTrue(np.allclose(result[valid], expected[valid], rtol=1e-5, atol=1e-5))
+
     @unittest.skipIf(not kb_has_gpu(), "Skipping test (no GPU detected)")
     def test_convolve_psf_orientation_gpu(self):
         """Test convolution on GPU with a non-symmetric PSF"""
