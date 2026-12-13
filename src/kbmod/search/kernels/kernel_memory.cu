@@ -8,6 +8,8 @@
 #define KERNELS_MEMORY_CU_
 
 #include <iostream>
+
+#include "kernel_common.h"
 #include "kernel_memory.h"
 
 namespace search {

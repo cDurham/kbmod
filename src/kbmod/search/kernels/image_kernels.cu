@@ -16,10 +16,9 @@
 #include "../common.h"
 #include "../gpu_array.h"
 
-namespace search {
+#include "kernel_common.h"
 
-// This is defined in kernels.cu.
-__host__ __device__ bool device_pixel_valid(float value);
+namespace search {
 
 /*
  * Device kernel that compute the autocorrelation of the PSF and the image.

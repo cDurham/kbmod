@@ -28,7 +28,7 @@ KBMOD can be installed from source and requires:
 * Python >= 3.11, < 3.14
 * CMake >= 3.23
 * A C++ compiler
-* Cuda Toolkit >= 8.0 (to build the GPU libraries)
+* Cuda Toolkit >= 8.0 (to build the GPU libraries for NVIDIA GPUs) or the ROCm HIP SDK (to build them for AMD GPUs)
 
 Note that while it is possible to install KBMOD on systems without the CUDA toolkits, the resulting installation will not be able to perform the core search on the GPU and thus will not be as performant.
 
@@ -125,6 +125,26 @@ Note that you will need to make sure the **combination** of the CUDA toolkit ver
     conda install -c conda-forge gxx=12.2 gcc=12.2 sysroot_linux-64 
 
 Of course, you will want to substitute in the version numbers that are compatible with your specific GPU drivers.  We **highly** recommend that you are using a virtual environment before you start changing compiler versions.
+
+
+Building for AMD GPUs
+---------------------
+
+KBMOD's GPU libraries can also be built for AMD GPUs with `HIP <https://rocm.docs.amd.com/projects/HIP/en/latest/>`_, which is part of AMD's ROCm software. The same kernel files are compiled for both vendors. If the build does not find a CUDA compiler, it looks for a HIP compiler and uses that instead. The CMake output will then include the line ``Building HIP Libraries``.
+
+The build needs the HIP compiler and the HIP runtime development files (for example the ``hipcc`` and ``rocm-hip-devel`` packages on Fedora, or the ``rocm-hip-sdk`` package from AMD's repositories). You can check that the compiler is installed by running:
+
+.. code-block:: bash
+
+   hipconfig --full
+
+The kernels are compiled for the GPU that ROCm's ``rocm_agent_enumerator`` tool reports. If that tool is not installed, or you are building for a different GPU, set the architecture yourself:
+
+.. code-block:: bash
+
+   CMAKE_ARGS="-DCMAKE_HIP_ARCHITECTURES=gfx1201" pip install .
+
+The names that refer to CUDA in KBMOD's Python interface (such as ``HAS_CUDA`` and ``print_cuda_stats()``) apply to a HIP build as well.
 
 
 Debugging Build Failures

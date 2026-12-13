@@ -20,6 +20,7 @@
 #include "../psi_phi_array_ds.h"
 #include "../trajectory_list.h"
 
+#include "kernel_common.h"
 #include "kernel_memory.h"
 
 namespace search {
@@ -27,8 +28,6 @@ namespace search {
 // ---------------------------------------
 // --- Data Access Functions -------------
 // ---------------------------------------
-
-__host__ __device__ bool device_pixel_valid(float value) { return isfinite(value); }
 
 __host__ __device__ int predict_index(float pos0, float vel0, double time) {
     return (int)(floor(pos0 + vel0 * time + 0.5f));

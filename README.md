@@ -30,6 +30,8 @@ If using `bash` add the appropriate command to `~/.bashrc` in order to avoid hav
 
 If CUDA Toolkit is not available on your system follow their [official installation instructions](https://developer.nvidia.com/cuda-toolkit). Optionally, if you use Anaconda virtual environments, the CUDA Toolkit is also available as `conda install cudatoolkit-dev`. Depending on the version of drivers on your GPU, you might need to use an older cudatoolkit-dev version.
 
+The GPU libraries can also be built for AMD GPUs with the ROCm HIP SDK. If no CUDA compiler is found, the build looks for a HIP compiler instead. See the installation section of the documentation for details.
+
 ## Installation
 
 Clone this repository, including all of its submodules:
